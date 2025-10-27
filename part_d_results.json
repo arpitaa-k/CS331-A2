@@ -1,0 +1,34 @@
+{
+    "H1": {
+        "host": "H1",
+        "avg_latency": 299.85915492957747,
+        "throughput": 1980.7593555899361,
+        "success_count": 71,
+        "fail_count": 29,
+        "total_queries": 100
+    },
+    "H2": {
+        "host": "H2",
+        "avg_latency": 249.76470588235293,
+        "throughput": 2420.8543180198913,
+        "success_count": 68,
+        "fail_count": 32,
+        "total_queries": 100
+    },
+    "H3": {
+        "host": "H3",
+        "avg_latency": 185.05555555555554,
+        "throughput": 2808.1847866511634,
+        "success_count": 72,
+        "fail_count": 28,
+        "total_queries": 100
+    },
+    "H4": {
+        "host": "H4",
+        "avg_latency": 244.97260273972603,
+        "throughput": 2526.3137750921114,
+        "success_count": 73,
+        "fail_count": 27,
+        "total_queries": 100
+    }
+}

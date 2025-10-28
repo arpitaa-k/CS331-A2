@@ -143,55 +143,6 @@ def run_dns_queries_part_d(host, pcap_file):
         'total_queries': query_count
     }, urls
 
-def generate_h1_plots(h1_urls):
-    """Generate plots for H1 using resolver log data"""
-    info('\n*** Generating plots for PCAP_1_H1 (First 10 Queries) ***\n')
-    
-    latencies, servers_visited = analyze_resolver_logs('H1', h1_urls)
-    
-    if not latencies or not servers_visited:
-        warn("No resolver log data found for plotting\n")
-        return
-    
-    num_queries = min(10, len(h1_urls))
-    
-    # Create subplots
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
-    
-    # Plot 1: Latency per query
-    bars1 = ax1.bar(range(num_queries), latencies[:num_queries], color='lightblue', alpha=0.7)
-    ax1.set_xlabel('Query Index')
-    ax1.set_ylabel('Total Resolution Time (ms)')
-    ax1.set_title('Part D: Resolution Time per Query for H1\n(Iterative Resolver)')
-    ax1.set_xticks(range(num_queries))
-    ax1.set_xticklabels([f'Q{i+1}' for i in range(num_queries)])
-    ax1.grid(True, alpha=0.3)
-    
-    # Add value labels on bars
-    for bar, latency in zip(bars1, latencies[:num_queries]):
-        if latency > 0:
-            ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 5, 
-                    f'{latency:.0f}ms', ha='center', va='bottom', fontsize=9)
-    
-    # Plot 2: DNS servers visited
-    bars2 = ax2.bar(range(num_queries), servers_visited[:num_queries], color='lightcoral', alpha=0.7)
-    ax2.set_xlabel('Query Index')
-    ax2.set_ylabel('DNS Servers Visited')
-    ax2.set_title('Part D: DNS Servers Visited per Query for H1\n(Iterative Resolution)')
-    ax2.set_xticks(range(num_queries))
-    ax2.set_xticklabels([f'Q{i+1}' for i in range(num_queries)])
-    ax2.grid(True, alpha=0.3)
-    
-    # Add value labels on bars
-    for bar, servers in zip(bars2, servers_visited[:num_queries]):
-        if servers > 0:
-            ax2.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1, 
-                    f'{servers}', ha='center', va='bottom', fontsize=9)
-    
-    plt.tight_layout()
-    plt.savefig('part_d_h1_iterative_analysis.png', dpi=300, bbox_inches='tight')
-    info('-> Saved plots: part_d_h1_iterative_analysis.png\n')
-
 def run_part_d(h1, h2, h3, h4):
     """Main Part D analysis function with iterative resolver"""
     info('*** Starting Part D Analysis (Custom Iterative Resolver: 10.0.0.5) ***\n')
@@ -226,13 +177,9 @@ def run_part_d(h1, h2, h3, h4):
     try:
         with open(PART_D_RESULTS_FILE, 'w') as f:
             json.dump(final_results_d, f, indent=4)
-        info(f"✓ Part D results saved to {PART_D_RESULTS_FILE}\n")
+        info(f" Part D results saved to {PART_D_RESULTS_FILE}\n")
     except Exception as e:
-        warn(f"✗ Could not save Part D results: {e}\n")
-
-    # Generate plots for H1
-    if h1_urls:
-        generate_h1_plots(h1_urls)
+        warn(f" Could not save Part D results: {e}\n")
 
     # Final report
     print('\n' + '#'*80)
@@ -248,6 +195,5 @@ def run_part_d(h1, h2, h3, h4):
             res['success_count'], res['fail_count']))
     print('#'*80)
     
-    info('\n✓ Part D analysis complete. Results and plots saved.\n')
-    info('✓ Resolver logs available at: /tmp/dns_resolver_log.json\n')
+    info('\nPart D analysis complete.\n')
     return final_results_d

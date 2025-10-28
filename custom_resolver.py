@@ -1,180 +1,349 @@
 # custom_resolver.py
+"""
+Implements a custom DNS resolver that processes DNS queries iteratively. 
+It follows the DNS hierarchy from root servers to authoritative servers to 
+resolve domain names and logs detailed resolution metrics for analysis.
+"""
 import socket
-import struct
+import logging
+from datetime import datetime
 import time
+import dns.message
+import dns.query
+import dns.rdatatype
+import dns.name
 import json
-import random
-from mininet.log import info, warn
 
-# Configuration
-CUSTOM_RESOLVER_IP = '10.0.0.5'
-UPSTREAM_RESOLVER = '8.8.8.8' # External DNS server for resolution
-PORT = 53
-LOG_FILE = 'custom_resolver_log.json'
-DNS_TIMEOUT = 5 # seconds
+# --- Configuration ---
+RESOLVER_IP = '10.0.0.5'
+RESOLVER_PORT = 53 # Standard DNS port
+PRIMARY_ROOT_SERVER = '198.41.0.4'  # a.root-servers.net - starting point for DNS resolution
 
-# Global list to store log entries
-log_entries = []
+# File to store DNS query logs
+QUERY_LOG_PATH = './dns_resolver_log.json'
 
-# --- DNS Packet Structure Helpers ---
+# Logging setup
+logging.basicConfig(
+    level=logging.INFO,
+    format='[%(asctime)s] %(message)s',
+    datefmt='%H:%M:%S'
+)
 
-def dns_query_to_bytes(domain_name, id_val):
-    """
-    Constructs a basic DNS query packet for Type A (IPv4) record.
-    """
-    # Header: ID, Flags (Standard Query), QDCOUNT=1, ANCOUNT=0, NSCOUNT=0, ARCOUNT=0
-    header = struct.pack('!HHHHHH', id_val, 0x0100, 1, 0, 0, 0)
+def record_resolution_step(timestamp, domain, client_addr, mode, dns_server, step, response_type, 
+                         latency, total_duration, cache_state, server_count):
+    """Record query details for Part D analysis"""
     
-    # Question Section
-    qname_parts = domain_name.split('.')
-    qname = b''
-    for part in qname_parts:
-        qname += struct.pack('!B', len(part)) + part.encode('ascii')
-    qname += b'\x00' # Null terminator
-    
-    # QTYPE=1 (A Record), QCLASS=1 (IN)
-    qtype_qclass = struct.pack('!HH', 1, 1)
-    
-    return header + qname + qtype_qclass
 
-def parse_dns_response(data):
-    """
-    A simple parser to check if a response contains an answer.
-    Returns: (is_successful, response_bytes)
-    """
-    # Extract RCODE from the header (bytes 3-4, last 4 bits)
-    flags = struct.unpack('!H', data[2:4])[0]
-    rcode = flags & 0x0F 
-    
-    # RCODE 0: No error (NOERROR)
-    # RCODE 3: Name Error (NXDOMAIN)
-    is_success = (rcode == 0) and (struct.unpack('!H', data[6:8])[0] > 0) # ANCOUNT > 0
-    
-    # Return the full response data to be forwarded back
-    return is_success, data
-
-# --- Core Resolver Logic ---
-
-def iterative_resolve(query_data, client_address, client_id):
-    """
-    Simulates a basic iterative resolution by simply forwarding the query 
-    to an upstream server and logging the transaction.
-    
-    For Part D, we simplify the resolution to a single-step forward to the 
-    upstream DNS server (8.8.8.8) to meet the logging requirements without 
-    implementing a full recursive/iterative hierarchy.
-    """
-    start_time = time.time()
-    
-    # 1. Extract domain name from query (simple extract for logging)
-    # The QNAME starts after the 12-byte header
-    qname_start = 12
-    domain_name = ""
-    i = qname_start
-    while True:
-        length = query_data[i]
-        if length == 0:
-            break
-        i += 1
-        domain_name += query_data[i:i + length].decode('ascii') + "."
-        i += length
-    domain_name = domain_name.strip('.')
-
-    log_entry = {
-        'timestamp': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start_time)),
-        'domain_name_queried': domain_name,
-        'resolution_mode': 'Iterative (Simulated)',
-        'dns_server_ip_contacted': UPSTREAM_RESOLVER,
-        'step_of_resolution': 'Upstream Forward', # Simplified step
+    #Dictionary with all resolution details
+    resolution_record = {
+        'timestamp': timestamp,
+        'domain_name': domain,
+        'client_ip': client_addr,
+        'resolution_mode': mode,
+        'dns_server_contacted': dns_server,
+        'step_of_resolution': step,
+        'response_or_referral': response_type,
+        'round_trip_time_ms': latency,
+        'total_time_to_resolution_ms': total_duration,
+        'cache_status': cache_state,
+        'servers_visited': server_count
     }
-
-    # 2. Forward the query to the Upstream Resolver (8.8.8.8)
-    try:
-        # Create a new UDP socket for the upstream query
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(DNS_TIMEOUT)
-        
-        # Send query with the original ID from the client (required for dig match)
-        start_rtt = time.time()
-        sock.sendto(query_data, (UPSTREAM_RESOLVER, PORT))
-        
-        # Receive response
-        response_data, _ = sock.recvfrom(4096)
-        end_rtt = time.time()
-        
-        rtt_to_server = (end_rtt - start_rtt) * 1000 # msec
-        
-        # 3. Parse and Log
-        is_success, response_for_client = parse_dns_response(response_data)
-        
-        log_entry.update({
-            'round_trip_time_to_server': f"{rtt_to_server:.2f} msec",
-            'response_or_referral_received': 'Response' if is_success else 'No Answer/Error',
-            # For a basic iterative resolution, we don't have true cache
-            'cache_status': 'N/A', 
-        })
-        
-    except socket.timeout:
-        warn(f"DNS query timed out for {domain_name} to {UPSTREAM_RESOLVER}\n")
-        response_for_client = query_data[:2] + b'\x81\x83' + query_data[4:] # REFUSED response
-        log_entry.update({
-            'round_trip_time_to_server': f"Timed out after {DNS_TIMEOUT*1000} msec",
-            'response_or_referral_received': 'Timeout',
-            'cache_status': 'N/A',
-        })
-        
-    except Exception as e:
-        warn(f"Error during upstream query for {domain_name}: {e}\n")
-        response_for_client = query_data[:2] + b'\x81\x05' + query_data[4:] # REFUSED response
-        log_entry.update({
-            'round_trip_time_to_server': f"Error",
-            'response_or_referral_received': 'Error',
-            'cache_status': 'N/A',
-        })
-
-    total_time_ms = (time.time() - start_time) * 1000 # msec
-    log_entry['total_time_to_resolution'] = f"{total_time_ms:.2f} msec"
-    
-    # Append the completed log entry
-    log_entries.append(log_entry)
-    
-    # 4. Send the received response back to the client
-    return response_for_client
-
-def run_resolver():
-    """
-    Sets up the custom DNS server to listen on 10.0.0.5:53.
-    """
-    info(f"*** Starting custom DNS resolver on {CUSTOM_RESOLVER_IP}:{PORT} ***\n")
     
     try:
-        udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp_socket.bind((CUSTOM_RESOLVER_IP, PORT))
-    except Exception as e:
-        warn(f"Could not bind socket on {CUSTOM_RESOLVER_IP}:{PORT}. Is another process running? Error: {e}\n")
-        return
+        with open(QUERY_LOG_PATH, 'a') as log_file:
+            log_file.write(json.dumps(resolution_record) + '\n')
+    except Exception as log_error:
+        logging.error(f"Log write failed: {log_error}")
+    
+    # print to console for checking
+    logging.info(f"Query: {domain} | Phase: {step} | Server: {dns_server} | Latency: {latency:.2f}ms")
 
+def resolve_ns_domain(ns_domain):
+    """Resolve NS domain to IP address iteratively"""
+    current_server = PRIMARY_ROOT_SERVER
+    ns_query = dns.message.make_query(dns.name.from_text(ns_domain), dns.rdatatype.A)
+    
+    while True:
+        try:
+            response = dns.query.udp(ns_query, current_server, timeout=5) # Send query to current DNS server with 5 second timeout
+            
+            # Check for answer
+            if response.answer:
+                for answer in response.answer:
+                    if answer.rdtype == dns.rdatatype.A:
+                        return answer[0].address
+            
+            # Check for referral
+            elif response.additional:
+                for additional in response.additional:
+                    if additional.rdtype == dns.rdatatype.A:
+                        current_server = additional[0].address
+                        break
+                else:
+                    break
+            else:
+                break
+                
+        except Exception as e:
+            logging.error(f"NS resolution error for {ns_domain}: {e}")
+            break
+    
+    return None
+
+def perform_dns_resolution(dns_query, target_domain, requester_ip):
+    """Execute iterative DNS resolution following the hierarchy"""
+    
+    resolution_start = time.time()
+    current_time = datetime.now().isoformat()
+    
+    logging.info(f"Starting resolution process for: {target_domain} from {requester_ip}") 
+    
+    current_server = PRIMARY_ROOT_SERVER
+    resolution_phase = "Root"
+    servers_contacted = 0
+    original_domain = target_domain
+    query_type = dns_query.question[0].rdtype
+
+    resolution_sequence = []
+    
+    while True:
+        try:
+            servers_contacted += 1
+            query_start = time.time()
+
+            # Send DNS query to current server
+            server_response = dns.query.udp(dns_query, current_server, timeout=5)
+            query_latency = (time.time() - query_start) * 1000
+            total_resolution_time = (time.time() - resolution_start) * 1000
+            
+            resolution_sequence.append({
+                'server': current_server,
+                'phase': resolution_phase,
+                'latency': query_latency
+            })
+
+            # Check if we got an answer
+            if server_response.answer:
+                # Create proper response
+                final_response = dns.message.make_response(dns_query)
+                for answer in server_response.answer:
+                    final_response.answer.append(answer)
+                
+                # Copy authority and additional sections if present
+                if server_response.authority:
+                    for auth in server_response.authority:
+                        final_response.authority.append(auth)
+                if server_response.additional:
+                    for add in server_response.additional:
+                        final_response.additional.append(add)
+                
+                # Log FINAL resolution result
+                record_resolution_step(
+                    timestamp=current_time,
+                    domain=target_domain,
+                    client_addr=requester_ip,
+                    mode="ITERATIVE",
+                    dns_server=current_server,
+                    step="FINAL",
+                    response_type="ANSWER",
+                    latency=query_latency,
+                    total_duration=total_resolution_time,
+                    cache_state="MISS",
+                    server_count=servers_contacted
+                )
+                
+                logging.info(f"Resolution completed: {target_domain}")
+                logging.info(f"Total duration: {total_resolution_time:.2f}ms | Servers: {servers_contacted}")
+                return final_response, servers_contacted, resolution_sequence
+
+            # Check for referral with additional records (IP addresses)
+            elif server_response.additional:
+                next_server_ip = None
+                for additional in server_response.additional:
+                    if additional.rdtype == dns.rdatatype.A:
+                        next_server_ip = additional[0].address
+                        break
+                
+                if next_server_ip:
+                    # Log intermediate step
+                    record_resolution_step(
+                        timestamp=current_time,
+                        domain=target_domain,
+                        client_addr=requester_ip,
+                        mode="ITERATIVE",
+                        dns_server=current_server,
+                        step=resolution_phase,
+                        response_type="REFERRAL",
+                        latency=query_latency,
+                        total_duration=total_resolution_time,
+                        cache_state="MISS",
+                        server_count=servers_contacted
+                    )
+                    
+                    current_server = next_server_ip
+                    if resolution_phase == "Root":
+                        resolution_phase = "TLD"
+                    else:
+                        resolution_phase = "Authoritative"
+                    continue
+
+            # Check for referral with authority records
+            elif server_response.authority:
+                ns_domains = []
+                for authority in server_response.authority:
+                    if authority.rdtype == dns.rdatatype.NS:
+                        for ns_record in authority:
+                            ns_domains.append(ns_record.target.to_text())
+                
+                if ns_domains:
+                    # Log intermediate step
+                    record_resolution_step(
+                        timestamp=current_time,
+                        domain=target_domain,
+                        client_addr=requester_ip,
+                        mode="ITERATIVE",
+                        dns_server=current_server,
+                        step=resolution_phase,
+                        response_type="REFERRAL",
+                        latency=query_latency,
+                        total_duration=total_resolution_time,
+                        cache_state="MISS",
+                        server_count=servers_contacted
+                    )
+                    
+                    # Trying each NS domain until we find one that resolves
+                    for ns_domain in ns_domains:
+                        logging.info(f"Resolving NS domain: {ns_domain}")
+                        ns_ip = resolve_ns_domain(ns_domain)
+                        if ns_ip:
+                            current_server = ns_ip
+                            resolution_phase = "Authoritative"
+                            break
+                    else:
+                        logging.error("All NS domain resolutions failed")
+                        break
+                    continue
+
+            # No answer and no referral - resolution failed
+            logging.error("No answer or valid referral received")
+            break
+
+        except dns.exception.Timeout:
+            logging.error(f"Server timeout: {current_server}")
+            break
+        except Exception as resolution_error:
+            logging.error(f"Resolution error: {resolution_error}")
+            break
+
+    # Resolution failed
+    total_resolution_time = (time.time() - resolution_start) * 1000
+    logging.error(f"Resolution failed for: {original_domain}")
+    logging.error(f"Total time: {total_resolution_time:.2f}ms | Servers contacted: {servers_contacted}")
+
+    # Generate failure response
+    error_response = dns.message.make_response(dns_query)
+    error_response.set_rcode(dns.rcode.SERVFAIL)
+    
+    # Log final failure result
+    record_resolution_step(
+        timestamp=current_time,
+        domain=original_domain,
+        client_addr=requester_ip,
+        mode="ITERATIVE",
+        dns_server="FAILED",
+        step="FINAL",
+        response_type="FAILED", 
+        latency=0,
+        total_duration=total_resolution_time,
+        cache_state="MISS",
+        server_count=servers_contacted
+    )
+    
+    return error_response, servers_contacted, resolution_sequence
+
+def initialize_resolver():
+    """Initialize and run the DNS resolver service"""
+    resolver_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    resolver_socket.bind((RESOLVER_IP, RESOLVER_PORT))
+    
+    # Initialize log file
+    open(QUERY_LOG_PATH, 'w').close()
+    
+    logging.info(f"DNS Resolution Service active on {RESOLVER_IP}:{RESOLVER_PORT}")
+    logging.info(f"Query logging enabled: {QUERY_LOG_PATH}")
+
+    query_counter = 0
+    
     try:
         while True:
-            # Wait for a query from a host (H1, H2, etc.)
-            query_data, client_address = udp_socket.recvfrom(4096)
+            # Accept incoming DNS queries
+            query_data, client_address = resolver_socket.recvfrom(512)
+            client_ip = client_address[0]
+            query_counter += 1
             
-            # Use a separate thread/process for real-world, but serial for simulation simplicity
-            response = iterative_resolve(query_data, client_address, client_address[1])
+            logging.info(f"\nProcessing Query #{query_counter} from {client_ip}")
             
-            # Send the DNS response back to the querying host
-            udp_socket.sendto(response, client_address)
+            try:
+                # Parse incoming DNS query
+                parsed_query = dns.message.from_wire(query_data)
+                query_domain = parsed_query.question[0].name
+                domain_string = query_domain.to_text(omit_final_dot=True)
+                
+                # Log incoming query
+                current_time = datetime.now().isoformat()
+                record_resolution_step(
+                    timestamp=current_time,
+                    domain=domain_string,
+                    client_addr=client_ip,
+                    mode="RECEIVED",
+                    dns_server="RESOLVER",
+                    step="QUERY_RECEIVED",
+                    response_type="INCOMING",
+                    latency=0,
+                    total_duration=0,
+                    cache_state="N/A",
+                    server_count=0
+                )
+                
+                # Perform DNS resolution
+                final_response, server_count, resolution_path = perform_dns_resolution(
+                    parsed_query, domain_string, client_ip
+                )
+                
+                # Send response back to client
+                resolver_socket.sendto(final_response.to_wire(), client_address)
+                
+                # Log response sent
+                record_resolution_step(
+                    timestamp=current_time,
+                    domain=domain_string,
+                    client_addr=client_ip,
+                    mode="COMPLETED",
+                    dns_server="RESOLVER",
+                    step="RESPONSE_SENT",
+                    response_type="FINAL",
+                    latency=0,
+                    total_duration=(time.time() - time.time()) * 1000,
+                    cache_state="N/A",
+                    server_count=server_count
+                )
+                
+                logging.info(f"Response delivered to {client_ip} | Servers in path: {server_count}")
+                
+            except Exception as query_error:
+                logging.error(f"Query processing error: {query_error}")
+                # Send error response
+                try:
+                    error_response = dns.message.make_response(dns.message.from_wire(query_data))
+                    error_response.set_rcode(dns.rcode.SERVFAIL)
+                    resolver_socket.sendto(error_response.to_wire(), client_address)
+                except:
+                    pass
 
     except KeyboardInterrupt:
-        info("\n*** Stopping custom DNS resolver ***\n")
-    except Exception as e:
-        warn(f"An unexpected error occurred in the resolver loop: {e}\n")
+        logging.info("\nShutting down DNS Resolution Service")
     finally:
-        # Save the log before exiting
-        with open(LOG_FILE, 'w') as f:
-            json.dump(log_entries, f, indent=4)
-        info(f"*** Log saved to {LOG_FILE} ***\n")
-        udp_socket.close()
+        resolver_socket.close()
 
-if __name__ == '__main__':
-    run_resolver()
+if __name__ == "__main__":
+    initialize_resolver()

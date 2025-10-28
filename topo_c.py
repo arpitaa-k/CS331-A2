@@ -1,8 +1,8 @@
 # topo_c.py
-#
-# Mininet Simulation for Assignment 2, Part C.
-# This script sets up the network, configures hosts to use 10.0.0.5, 
-# and provides CLI access for verification.
+"""
+Mininet Simulation for Assignment 2, Part C.
+This script sets up the network, configures hosts to use 10.0.0.5, and provides CLI access for verification.
+"""
 
 from mininet.net import Mininet
 from mininet.node import OVSController
@@ -17,7 +17,6 @@ CUSTOM_RESOLVER_IP = '10.0.0.5'
 HOSTS_TO_CONFIGURE = ['H1', 'H2', 'H3', 'H4']
 
 # --- Topology Definition ---
-
 def create_topology():
     """
     Creates the custom topology and includes the NAT for verification.
@@ -42,7 +41,6 @@ def create_topology():
     # Add NAT
     nat_node = net.addNAT(
         name='nat', 
-        intf='nat-eth0',  
         ip=f'{NAT_IP}/24',
         connect=s4
     )
@@ -60,20 +58,30 @@ def create_topology():
     info('*** Starting network\n')
     net.start()
     
-    # Aggressive NAT Enforcement
+    # CORRECT NAT Enforcement
     info('*** Enforcing NAT Rules (Fixing External Connectivity)\n')
     nat_node = net.get('nat')
-    nat_node.cmd('sysctl net.ipv4.ip_forward=1')
-    nat_node.cmd('iptables -F -t nat') 
-    nat_node.cmd('iptables -t nat -A POSTROUTING -o nat-eth0 -j MASQUERADE')
+    
+    # Enable IP forwarding
+    nat_node.cmd('sysctl -w net.ipv4.ip_forward=1')
+    
+    # Clear existing rules
+    nat_node.cmd('iptables -t nat -F')
+    nat_node.cmd('iptables -F FORWARD')
+
+    nat_node.cmd('iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE')
+    
+    # Allow all forwarding
+    nat_node.cmd('iptables -A FORWARD -j ACCEPT')
+    
     info('*** Waiting for NAT configuration to settle...\n')
-    time.sleep(5)
+    time.sleep(2)
 
     return net, net.get('H1'), net.get('H2'), net.get('H3'), net.get('H4'), net.get('dns')
 
 def configure_hosts_for_custom_resolver(net):
     """
-    Configures H1-H4 to use the custom resolver (10.0.0.5) (Part C requirement).
+    Configures H1-H4 to use the custom resolver (10.0.0.5).
     """
     info(f'\n*** Part C: Configuring hosts to use custom resolver ({CUSTOM_RESOLVER_IP}) ***\n')
     
@@ -83,6 +91,7 @@ def configure_hosts_for_custom_resolver(net):
         host.cmd('echo "" > /etc/resolv.conf')
         host.cmd(f'echo "nameserver {CUSTOM_RESOLVER_IP}" >> /etc/resolv.conf')
         info(f'  {h_name}: Resolver set to {CUSTOM_RESOLVER_IP}\n')
+
 
 def run_part_c():
     """
@@ -101,9 +110,9 @@ def run_part_c():
         # Perform configuration required by Part C
         configure_hosts_for_custom_resolver(net)
 
+        # To verify the setup 
         info('\n*** Network setup complete for Part C. ***\n')
-        info('*** Next Step: Start the custom DNS server on the \'dns\' host. ***\n')
-        info('*** Example: dns python3 custom_resolver.py & ***\n')
+        info('*** Next Steps to verify the setup:\n Start the custom DNS server on the \'dns\' host. (dns python3 custom_resolver.py &) ***\n')
         info('*** After starting the server, run: H1 ping -c 4 google.com ***\n')
         
         CLI(net)

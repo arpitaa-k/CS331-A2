@@ -2,11 +2,10 @@
 """
 PART B: DNS Analysis Logic (Metrics Calculation)
 
-Contains functions to extract domains from PCAPs and run the DNS queries 
-on Mininet hosts, calculating latency, throughput, success, and failure counts 
-using the default resolver (8.8.8.8).
+Contains functions to extract domains from PCAPs and run the DNS queries on Mininet hosts, 
+calculating latency, throughput, success, and failure counts using the default resolver (8.8.8.8).
 
-This version saves consolidated results to part_b_results.json.
+This code saves results to part_b_results.json.
 """
 from mininet.log import info, warn
 import time
@@ -16,43 +15,50 @@ import pyshark
 import json
 
 # --- Configuration ---
-DEFAULT_RESOLVER = '8.8.8.8'
+DEFAULT_RESOLVER = '8.8.8.8' #Google's public DNS server
 PCAP_FILES = {
     'H1': 'PCAP_1_H1.pcap',
     'H2': 'PCAP_2_H2.pcap',
     'H3': 'PCAP_3_H3.pcap',
     'H4': 'PCAP_4_H4.pcap',
 }
-RESULTS_FILE = 'part_b_results.json'
+RESULTS_FILE = 'part_b_results.json' # Output file for saving results
 
 def extract_urls_from_pcap(pcap_file):
     """
     Extracts unique DNS query domain names (A records) from the given PCAP file using pyshark.
+    Only extracts DNS queries (not responses) for A record types.
     """
     info(f" -> Extracting domains from {pcap_file}...")
     domains = []
     try:
         # Filter for DNS queries (Opcode: Standard Query, Type A record)
-        # We need dns.flags.response == 0 to ensure it's a query, not a response.
+        # Used dns.flags.response == 0 to ensure it's a query, not a response.
         cap = pyshark.FileCapture(pcap_file, display_filter='dns.flags.response == 0 and dns.qry.type == 1')
+        
+        # Process each packet in the PCAP file
         for packet in cap:
             if 'DNS' in packet and hasattr(packet.dns, 'qry_name'):
                 domain = packet.dns.qry_name
-                # Remove trailing dot if present
+                
+                # Remove trailing dot if present (e.g., "google.com."_
                 if domain.endswith('.'):
                     domain = domain[:-1]
                 domains.append(domain)
+                
         cap.close()
+        
         # Return unique domains to avoid redundant queries in the test
         return sorted(list(set(domains)))
+    
     except Exception as e:
         warn(f"Error reading PCAP {pcap_file} with pyshark: {e}. Ensure tshark is installed.\n")
         return []
 
+
 def run_dns_queries(host, pcap_file):
     """
-    Runs 'dig' for every domain found in the PCAP file on the given host
-    and reports performance metrics.
+    Runs 'dig' for every domain found in the PCAP file on the given host and reports performance metrics.
     """
     info(f'\n--- Running DNS queries for {host.name} ---\n')
 
@@ -66,11 +72,11 @@ def run_dns_queries(host, pcap_file):
         warn(f'No domains found in {pcap_file} for {host.name}. Skipping.\n')
         return None
 
-    total_latency_msec = 0
+    # Initialize metrics
+    total_latency_msec = 0 
     success_count = 0
     fail_count = 0
     query_count = len(urls)
-
     start_time = time.time()
     total_bytes = 0 
     
@@ -78,7 +84,6 @@ def run_dns_queries(host, pcap_file):
     host.cmd(f'echo "nameserver {DEFAULT_RESOLVER}" > /etc/resolv.conf')
     
     for url in urls:
-        # +time=5: 5 sec timeout. +tries=1: 1 attempt to prevent excessive delay on failures.
         cmd = f"dig @{DEFAULT_RESOLVER} {url} +time=5 +tries=1"
         output = host.cmd(cmd)
         
@@ -91,31 +96,32 @@ def run_dns_queries(host, pcap_file):
             success_count += 1
             # Parse latency directly from dig's output
             latency = 0
+            
             for line in output.splitlines():
                 if "Query time:" in line:
                     try:
-                        # Extract latency in milliseconds
+                        # latency in milliseconds
                         latency = int(line.split('Query time: ')[1].split(' msec')[0])
                         total_latency_msec += latency
+                        
                     except (IndexError, ValueError):
                         warn(f"Warning: Could not parse latency for {url}. Assuming 0.\n")
                         latency = 0
                     break
             info(f' [{success_count}/{query_count}] {url} [SUCCESS] Latency: {latency} msec\n')
+        
         else:
             fail_count += 1
             warn(f' [{success_count + fail_count}/{query_count}] {url} [FAILED]\n')
 
-
+    # total time for throughput measurement
     end_time = time.time()
     total_time_sec = end_time - start_time
 
-    # Calculate Metrics
-    avg_latency_msec = total_latency_msec / success_count if success_count > 0 else 0
-    # Throughput (Bytes per second)
-    throughput = total_bytes / total_time_sec if total_time_sec > 0 else 0
+    avg_latency_msec = total_latency_msec / success_count if success_count > 0 else 0  
+    throughput = total_bytes / total_time_sec if total_time_sec > 0 else 0  # Throughput (Bytes per second)
 
-    # Print Summary Report for this host
+    # Summary Report for the host
     print('\n' + '='*80)
     print(f'           PART B: DNS RESOLUTION REPORT FOR {host.name} (Resolver: 8.8.8.8)')
     print('='*80)
@@ -138,7 +144,7 @@ def run_dns_queries(host, pcap_file):
 
 def run_part_b(h1, h2, h3, h4):
     """
-    Main function to run the DNS query tests for Part B for all hosts and save results.
+    Main function for running the DNS query tests for Part B for all hosts and save results.
     """
     info('*** Starting Part B Analysis ***\n')
 
@@ -154,7 +160,7 @@ def run_part_b(h1, h2, h3, h4):
     # Filter out None results and format for JSON save
     final_results = {k: v for k, v in results.items() if v is not None}
     
-    # 1. Save results to JSON file
+    # Results saved to JSON file
     try:
         with open(RESULTS_FILE, 'w') as f:
             json.dump(final_results, f, indent=4)
@@ -162,7 +168,7 @@ def run_part_b(h1, h2, h3, h4):
     except Exception as e:
         warn(f"\n*** WARNING: Could not save Part B results to JSON: {e} ***\n")
 
-    # 2. Generate final consolidated table
+    # Generate final consolidated table
     print('\n' + '#'*80)
     print('# CONSOLIDATED PART B REPORT (Data Saved to JSON) #')
     print('#'*80)

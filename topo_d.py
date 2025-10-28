@@ -1,4 +1,10 @@
 # topo_d.py
+
+"""PART D: Topology and Execution Script with Iterative DNS Resolver
+
+Creates a Mininet topology with NAT and configures hosts to use a custom iterative DNS resolver.
+"""
+
 from mininet.net import Mininet
 from mininet.node import OVSController
 from mininet.link import TCLink

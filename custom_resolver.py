@@ -1,8 +1,7 @@
 # custom_resolver.py
 """
 Implements a custom DNS resolver that processes DNS queries iteratively. 
-It follows the DNS hierarchy from root servers to authoritative servers to 
-resolve domain names and logs detailed resolution metrics for analysis.
+It follows the DNS hierarchy from root servers to authoritative servers to resolve domain names and logs detailed resolution metrics for analysis.
 """
 import socket
 import logging

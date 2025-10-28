@@ -1,6 +1,9 @@
 # compare_results.py 
 """
 Part B vs Part D comparison
+
+Compares the DNS resolution results from Part B (using default resolver) and Part D (using custom resolver).
+Generates a comparison table and plots for H1 analysis.
 """
 import json
 import matplotlib.pyplot as plt

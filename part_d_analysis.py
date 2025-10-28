@@ -1,4 +1,11 @@
-# part_d_analysis.py - Updated for real DNS resolution analysis
+# part_d_analysis.py 
+"""Part D Analysis: DNS Resolution using Custom Iterative Resolver
+
+This script performs DNS resolution analysis for four hosts using a custom 
+iterative DNS resolver. It processes PCAP files to extract domain names, executes 
+DNS queries, measures performance metrics, and generates a consolidated log file.
+"""
+
 import time
 import json
 import matplotlib.pyplot as plt
